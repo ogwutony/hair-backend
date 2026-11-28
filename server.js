@@ -341,6 +341,7 @@ const {
 } = require('./lib/rankTiers');
 const { findNearestPlace, parseCoordinate, isPlacesConfigured } = require('./lib/places');
 const { validatePartnerApplication, publicPartnerSummary, toPublicDumaItem } = require('./lib/partners');
+const { parseRating, RATING_ERROR } = require('./lib/rating');
 const { fetchWholesaleProducts } = require('./lib/wholesale');
 const { rejectIfObjectionable } = require('./lib/contentFilter');
 const influencerAutomation = require('./lib/influencerAutomation');
@@ -595,6 +596,8 @@ const dumaSchema = new mongoose.Schema({
   },
   submitterAvatar: String, // Cloudinary URL captured from the request at submission time
   location: { type: String, default: "" },
+  // Optional 1–5 star rating for reviews of a place (null = not rated). See lib/rating.js
+  rating: { type: Number, min: 1, max: 5, default: null },
   submitterDisplayName: { type: String, default: "" },
   mediaUrls: { type: [String], default: [] },
   votes:      { yay: { type: Number, default: 0 }, nay: { type: Number, default: 0 }, abstain: { type: Number, default: 0 } },
@@ -1789,6 +1792,8 @@ app.post('/api/duma/culture', authMiddleware, async (req, res) => {
   try {
     const { prompt, response, videoUrl, perspective, category, submitterAvatar, location, mediaUrls } = req.body;
     if (rejectIfObjectionable(res, prompt, response, perspective, location)) return;
+    const rating = parseRating(req.body.rating);
+    if (!rating.ok) return res.status(400).json({ error: RATING_ERROR });
     const isHttp = (v) => typeof v === 'string' && /^https?:\/\/\S+\.\S+/i.test(v.trim());
     if (typeof prompt !== 'string' || prompt.length > 500) return res.status(400).json({ error: 'A prompt of 500 characters or fewer is required' });
     if (response !== undefined && (typeof response !== 'string' || response.length > 10000)) return res.status(400).json({ error: 'Response must be 10,000 characters or fewer' });
@@ -1818,6 +1823,7 @@ app.post('/api/duma/culture', authMiddleware, async (req, res) => {
       submitterSocialLinks: req.user.socialLinks || DEFAULT_SOCIAL_LINKS,
       submitterAvatar: submitterAvatar || resolveProfilePictureUrl(req.user),
       location: location || "",
+      rating: rating.value,
       submitterDisplayName: req.user.displayName || req.user.email,
       mediaUrls: mediaUrls || [],
       influencer: !!req.user.influencerApplied, // creators' posts also appear in the Influencers tab
@@ -1907,6 +1913,12 @@ app.put('/api/duma/:id', authMiddleware, async (req, res) => {
         update.perspective = update.response;
       }
       if (location !== undefined) update.location = text(location, 300);
+      // Optional star rating: omit to leave it unchanged, null or '' to clear it
+      if (req.body.rating !== undefined) {
+        const rating = parseRating(req.body.rating);
+        if (!rating.ok) return res.status(400).json({ error: RATING_ERROR });
+        update.rating = rating.value;
+      }
     }
 
     if (Object.keys(update).length === 0) {
