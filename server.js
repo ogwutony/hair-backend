@@ -342,6 +342,7 @@ const {
 const { findNearestPlace, parseCoordinate, isPlacesConfigured } = require('./lib/places');
 const { validatePartnerApplication, publicPartnerSummary, toPublicDumaItem } = require('./lib/partners');
 const { parseRating, RATING_ERROR } = require('./lib/rating');
+const { parsePractical, PRACTICAL_ERROR } = require('./lib/practical');
 const { fetchWholesaleProducts } = require('./lib/wholesale');
 const { rejectIfObjectionable } = require('./lib/contentFilter');
 const influencerAutomation = require('./lib/influencerAutomation');
@@ -598,6 +599,8 @@ const dumaSchema = new mongoose.Schema({
   location: { type: String, default: "" },
   // Optional 1–5 star rating for reviews of a place (null = not rated). See lib/rating.js
   rating: { type: Number, min: 1, max: 5, default: null },
+  // "Before you go" facts on a venue review (cover, dress code, parking…). See lib/practical.js
+  practical: { type: mongoose.Schema.Types.Mixed, default: null },
   submitterDisplayName: { type: String, default: "" },
   mediaUrls: { type: [String], default: [] },
   votes:      { yay: { type: Number, default: 0 }, nay: { type: Number, default: 0 }, abstain: { type: Number, default: 0 } },
@@ -1918,6 +1921,13 @@ app.put('/api/duma/:id', authMiddleware, async (req, res) => {
         const rating = parseRating(req.body.rating);
         if (!rating.ok) return res.status(400).json({ error: RATING_ERROR });
         update.rating = rating.value;
+      }
+      // "Before you go" facts: omit to leave them unchanged, null or {} to clear them
+      if (req.body.practical !== undefined && item.type === 'Culture') {
+        const practical = parsePractical(req.body.practical);
+        if (!practical.ok) return res.status(400).json({ error: PRACTICAL_ERROR });
+        if (rejectIfObjectionable(res, ...Object.values(practical.value || {}))) return;
+        update.practical = practical.value;
       }
     }
 
